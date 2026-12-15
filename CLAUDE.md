@@ -32,6 +32,7 @@ pnpm build         # build the library with tsdown → packages/hono-inertia/dis
 pnpm typecheck     # typecheck every package (build the library first); the library also against the lowest versions and Hono 5 (tsconfig.lowest.json, tsconfig.hono-5.json)
 pnpm test:lint     # eslint (eslint-config-fans)
 pnpm fix:lint      # eslint --fix
+pnpm test:actions  # jactionlint for the GitHub Actions workflows (installed by mise)
 pnpm test:format   # prettier --check
 pnpm fix:format    # prettier --write
 pnpm size          # size-limit for the library
