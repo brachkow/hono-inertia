@@ -258,21 +258,26 @@ function carryFlags(
   inherited: Set<PageFlag>,
 ): void {
   const prefix = config.flagCookies?.prefix ?? 'inertia_';
-  const path = config.flagCookies?.path ?? '/';
+  // Set and delete share these: Hono refuses a `__Host-` or `__Secure-` name
+  // without Secure, also on a delete
+  const scope = {
+    path: config.flagCookies?.path ?? '/',
+    secure:
+      config.flagCookies?.secure ?? new URL(c.req.url).protocol === 'https:',
+  };
   for (const flag of FLAGS) {
     const cookie = `${prefix}${FLAG_COOKIES[flag]}`;
     const { pending, rendered } = response.flagState(flag);
     const wasInherited = inherited.has(flag);
     if (pending && !rendered && (!wasInherited || isRedirectShaped(c.res))) {
       setCookie(c, cookie, '1', {
-        path,
+        ...scope,
         httpOnly: true,
         sameSite: 'Lax',
         maxAge: 60,
-        secure: new URL(c.req.url).protocol === 'https:',
       });
     } else if (wasInherited && (rendered || !pending)) {
-      deleteCookie(c, cookie, { path });
+      deleteCookie(c, cookie, scope);
     }
   }
 }

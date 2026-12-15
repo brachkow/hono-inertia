@@ -192,6 +192,86 @@ describe('flagCookies', () => {
 
     expect(page.clearHistory).toBe(true);
   });
+
+  it.each(['__Host-inertia_', '__Secure-inertia_'])(
+    'sets a flag cookie with the %s prefix over https',
+    async (prefix) => {
+      const app = new Hono()
+        .use(inertia({ flagCookies: { prefix } }))
+        .post('/logout', (c) => {
+          c.var.inertia.clearHistory();
+          return c.redirect('/');
+        });
+
+      const response = await app.request('https://example.com/logout', {
+        method: 'POST',
+      });
+
+      expect(response.headers.getSetCookie()).toEqual([
+        `${prefix}clear_history=1; Max-Age=60; Path=/; HttpOnly; Secure; SameSite=Lax`,
+      ]);
+    },
+  );
+
+  it.each(['__Host-inertia_', '__Secure-inertia_'])(
+    'deletes a flag cookie with the %s prefix with Secure',
+    async (prefix) => {
+      const app = new Hono()
+        .use(inertia({ flagCookies: { prefix } }))
+        .get('/', (c) => c.var.inertia.render('Home'));
+
+      const response = await app.request('https://example.com/', {
+        headers: { ...INERTIA, Cookie: `${prefix}clear_history=1` },
+      });
+
+      expect({
+        status: response.status,
+        cookies: response.headers.getSetCookie(),
+      }).toEqual({
+        status: 200,
+        cookies: [`${prefix}clear_history=; Max-Age=0; Path=/; Secure`],
+      });
+    },
+  );
+
+  it('sets and deletes with Secure on an http request when secure is set', async () => {
+    const app = new Hono()
+      .use(inertia({ flagCookies: { prefix: '__Host-app_', secure: true } }))
+      .post('/logout', (c) => {
+        c.var.inertia.clearHistory();
+        return c.redirect('/');
+      })
+      .get('/', (c) => c.var.inertia.render('Home'));
+
+    const set = await app.request('http://example.com/logout', {
+      method: 'POST',
+    });
+    const deleted = await app.request('http://example.com/', {
+      headers: { ...INERTIA, Cookie: '__Host-app_clear_history=1' },
+    });
+
+    expect([
+      ...set.headers.getSetCookie(),
+      ...deleted.headers.getSetCookie(),
+    ]).toEqual([
+      '__Host-app_clear_history=1; Max-Age=60; Path=/; HttpOnly; Secure; SameSite=Lax',
+      '__Host-app_clear_history=; Max-Age=0; Path=/; Secure',
+    ]);
+  });
+
+  it('deletes without Secure on an http request', async () => {
+    const app = new Hono()
+      .use(inertia({ flagCookies: { prefix: 'app_' } }))
+      .get('/', (c) => c.var.inertia.render('Home'));
+
+    const response = await app.request('http://example.com/', {
+      headers: { ...INERTIA, Cookie: 'app_clear_history=1' },
+    });
+
+    expect(response.headers.getSetCookie()).toEqual([
+      'app_clear_history=; Max-Age=0; Path=/',
+    ]);
+  });
 });
 
 describe('a render that throws', () => {

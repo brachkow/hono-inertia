@@ -246,8 +246,10 @@ export interface InertiaConfig<
   // e.g. (name) => name.toLowerCase()
   transformComponent?: (component: string) => string;
   // The short-lived cookies that carry clearHistory() and preserveFragment()
-  // across redirects. Defaults to the prefix 'inertia_' and the path '/'.
-  flagCookies?: { prefix?: string; path?: string };
+  // across redirects. Defaults to the prefix 'inertia_', the path '/' and
+  // Secure on https requests. Set `secure` behind a proxy that terminates TLS,
+  // where the request URL is http.
+  flagCookies?: { prefix?: string; path?: string; secure?: boolean };
 }
 
 // The config after inertia() filled in its defaults

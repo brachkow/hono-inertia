@@ -88,6 +88,19 @@ The adapter never touches responses it doesn't emit, such as your own routes.
 **Back/forward cache.** The `no-cache` default does not keep pages out of the browser's back/forward cache. Bfcache stores a snapshot of the rendered page, so Safari and Firefox can restore an authenticated page on Back after logout, even with history encryption. Encryption protects the stored history state, not the rendered snapshot. `no-store` excludes the page from bfcache in Firefox and Chromium, but Safari may still cache `no-store` pages. Pair a per-route `no-store` on authenticated pages with a client-side guard:
 
 ```js
+## Cookie name prefixes
+
+A browser accepts a cookie named `__Host-…` only over HTTPS, with `Secure`, `Path=/` and no `Domain`. Another host on your domain, or anyone on the network path of a plain HTTP request, then cannot set or overwrite it. `__Secure-…` requires only HTTPS and `Secure`. Both the session cookie and the flag cookies take such a name:
+
+```ts
+inertia({
+  session: { secret: env.SESSION_SECRET, name: '__Host-inertia_session' },
+  flagCookies: { prefix: '__Host-inertia_' },
+});
+```
+
+The adapter sets `Secure` when the request URL is `https:`. Behind a proxy that terminates TLS the URL is `http:`, and Hono refuses to write a prefixed cookie without `Secure`. Set `secure: true` on both options there. In development over plain HTTP, use names without a prefix.
+
 window.addEventListener('pageshow', (e) => {
   if (e.persisted) window.location.reload();
 });

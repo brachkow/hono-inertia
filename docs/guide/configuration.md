@@ -67,9 +67,9 @@ inertia({
   // resolves
   transformComponent: (name) => `Pages/${name}`,
 
-  // Optional. Prefix and path of the short-lived cookies that carry
-  // clearHistory() and preserveFragment() across redirects. Defaults to
-  // 'inertia_' and '/'.
+  // Optional. Prefix, path and Secure attribute of the short-lived cookies
+  // that carry clearHistory() and preserveFragment() across redirects.
+  // Defaults to 'inertia_', '/' and Secure on HTTPS requests.
   flagCookies: { prefix: 'inertia_', path: '/' },
 });
 ```
