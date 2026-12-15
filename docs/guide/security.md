@@ -1,5 +1,5 @@
 ---
-description: XSS, CSRF, redirects, caching and SSR trust boundaries
+description: XSS, CSP nonces, CSRF, cookie prefixes, redirects, caching and SSR trust boundaries
 ---
 
 # Security
@@ -30,6 +30,52 @@ render: (page, viewData) =>
    <div id="app"></div>`;
 ```
 
+## Content Security Policy
+
+A policy with a nonce, such as `script-src 'nonce-…'`, lets the browser run only the scripts that carry the random value of that response. Pass the nonce to `inertia()`, and the default template puts it on every script, stylesheet and `modulepreload` tag it renders. With Hono's `secureHeaders()`:
+
+```ts
+import { NONCE, secureHeaders } from 'hono/secure-headers';
+
+app.use(
+  secureHeaders({
+    // The default, no-referrer, hides the page that back() returns to
+    referrerPolicy: 'same-origin',
+    contentSecurityPolicy: {
+      defaultSrc: ["'self'"],
+      scriptSrc: [NONCE],
+      styleSrc: [NONCE],
+    },
+  }),
+);
+app.use(
+  inertia({
+    assets,
+    nonce: (c) => c.get('secureHeadersNonce'),
+  }),
+);
+```
+
+`secureHeaders()` sends `Referrer-Policy: no-referrer` by default. `back()` and the redirect after a failed validation read the `Referer`, and without it they go to `/`. `same-origin` keeps the header for requests to your own app.
+
+The `data-page` script holds JSON, which the browser does not run, so it needs no nonce.
+
+The template also renders `<meta property="csp-nonce" nonce="…">`. Vite's client reads it for the `<style>` and preload tags it adds at runtime. Inertia adds `<style>` elements too, for the progress bar and the error dialog. Under `style-src` with a nonce, pass it to `createInertiaApp()`:
+
+```ts
+createInertiaApp({
+  nonce: document.querySelector<HTMLMetaElement>('meta[property="csp-nonce"]')
+    ?.nonce,
+  // ...
+});
+```
+
+Read the `nonce` property. Browsers hide the attribute's value from `getAttribute()`.
+
+Under `vite dev`, the tags Vite and its plugins add carry the nonce as well. Vite's client connects to its WebSocket for hot updates, so a policy with `connect-src` has to allow that origin in development.
+
+A custom `render` passes the nonce to `assetTagsFor()` itself (see [CSP nonce](/guide/assets#csp-nonce)). Tags in the SSR head come from your components, so add the nonce there yourself if you render scripts or styles in `<Head>`.
+
 ## CSRF
 
 This adapter does not provide CSRF protection, and the `X-Inertia` header is not a substitute for it. Add CSRF middleware for state-changing requests. With Hono:
@@ -41,6 +87,19 @@ app.use(csrf());
 ```
 
 The Inertia client (axios) reads the `XSRF-TOKEN` cookie and sends it back in an `X-XSRF-TOKEN` header, so a scheme that sets a cookie token and verifies the header works without extra client code.
+
+## Cookie name prefixes
+
+A browser accepts a cookie named `__Host-…` only over HTTPS, with `Secure`, `Path=/` and no `Domain`. Another host on your domain, or anyone on the network path of a plain HTTP request, then cannot set or overwrite it. `__Secure-…` requires only HTTPS and `Secure`. Both the session cookie and the flag cookies take such a name:
+
+```ts
+inertia({
+  session: { secret: env.SESSION_SECRET, name: '__Host-inertia_session' },
+  flagCookies: { prefix: '__Host-inertia_' },
+});
+```
+
+The adapter sets `Secure` when the request URL is `https:`. Behind a proxy that terminates TLS the URL is `http:`, and Hono refuses to write a prefixed cookie without `Secure`. Set `secure: true` on both options there. In development over plain HTTP, use names without a prefix.
 
 ## History encryption
 
@@ -88,19 +147,6 @@ The adapter never touches responses it doesn't emit, such as your own routes.
 **Back/forward cache.** The `no-cache` default does not keep pages out of the browser's back/forward cache. Bfcache stores a snapshot of the rendered page, so Safari and Firefox can restore an authenticated page on Back after logout, even with history encryption. Encryption protects the stored history state, not the rendered snapshot. `no-store` excludes the page from bfcache in Firefox and Chromium, but Safari may still cache `no-store` pages. Pair a per-route `no-store` on authenticated pages with a client-side guard:
 
 ```js
-## Cookie name prefixes
-
-A browser accepts a cookie named `__Host-…` only over HTTPS, with `Secure`, `Path=/` and no `Domain`. Another host on your domain, or anyone on the network path of a plain HTTP request, then cannot set or overwrite it. `__Secure-…` requires only HTTPS and `Secure`. Both the session cookie and the flag cookies take such a name:
-
-```ts
-inertia({
-  session: { secret: env.SESSION_SECRET, name: '__Host-inertia_session' },
-  flagCookies: { prefix: '__Host-inertia_' },
-});
-```
-
-The adapter sets `Secure` when the request URL is `https:`. Behind a proxy that terminates TLS the URL is `http:`, and Hono refuses to write a prefixed cookie without `Secure`. Set `secure: true` on both options there. In development over plain HTTP, use names without a prefix.
-
 window.addEventListener('pageshow', (e) => {
   if (e.persisted) window.location.reload();
 });

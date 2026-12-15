@@ -1,5 +1,6 @@
 import type {
   InertiaAssets,
+  InertiaConfig,
   RenderFunction,
   SsrResult,
   TemplateOptions,
@@ -35,7 +36,11 @@ const attributesOf = (attributes: Record<string, string | undefined>) =>
 // the asset tags the Vite plugin provides. The asset tags come before the SSR
 // head, so the browser starts fetching them first.
 export const createTemplate =
-  (options: TemplateOptions = {}, assets?: InertiaAssets): RenderFunction =>
+  (
+    options: TemplateOptions = {},
+    assets?: InertiaAssets,
+    nonce?: InertiaConfig['nonce'],
+  ): RenderFunction =>
   async (page, viewData, ssr, c) => {
     const id = options.id ?? 'app';
     const lang =
@@ -50,7 +55,7 @@ export const createTemplate =
       '<meta charset="utf-8">',
       '<meta name="viewport" content="width=device-width, initial-scale=1">',
       titleTag(options.title, ssr),
-      assets?.assetTagsFor(page.component) ?? '',
+      assets?.assetTagsFor(page.component, { nonce: await nonce?.(c) }) ?? '',
       ssr?.head ?? '',
       typeof options.head === 'function'
         ? await options.head(page, c, viewData, ssr)

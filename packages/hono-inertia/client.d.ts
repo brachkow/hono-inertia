@@ -23,8 +23,12 @@ declare module 'virtual:hono-inertia/assets' {
   // assetTags plus the CSS and modulepreload tags of one page's chunks, so the
   // browser fetches the page with the entry instead of after it. Needs the
   // plugin's `pages` or `pageSource` option, and returns assetTags for a page
-  // it does not know and under `vite dev`.
-  export function assetTagsFor(component: string): string;
+  // it does not know and under `vite dev`. With a CSP nonce, every tag
+  // carries it, and a <meta property="csp-nonce"> comes first.
+  export function assetTagsFor(
+    component: string,
+    options?: { nonce?: string },
+  ): string;
   // The client build's manifest, or null under `vite dev`
   export const manifest: Record<string, ManifestChunk> | null;
   // The default export of the plugin's `ssr` entry, or null without one.

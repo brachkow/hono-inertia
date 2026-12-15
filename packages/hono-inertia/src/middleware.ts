@@ -87,6 +87,7 @@ function resolveConfig<V extends Record<string, unknown>>({
   assets,
   template,
   render,
+  nonce,
   session,
   ...config
 }: InertiaConfig<V>): ResolvedInertiaConfig<V> {
@@ -95,7 +96,7 @@ function resolveConfig<V extends Record<string, unknown>>({
     ...config,
     version: config.version ?? assets?.version,
     ssr: config.ssr ?? (ssrRender ? { render: ssrRender } : undefined),
-    render: render ?? createTemplate(template, assets),
+    render: render ?? createTemplate(template, assets, nonce),
     session:
       session && (isSessionStore(session) ? session : cookieSession(session)),
   };

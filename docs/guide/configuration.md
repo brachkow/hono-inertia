@@ -71,6 +71,10 @@ inertia({
   // that carry clearHistory() and preserveFragment() across redirects.
   // Defaults to 'inertia_', '/' and Secure on HTTPS requests.
   flagCookies: { prefix: 'inertia_', path: '/' },
+
+  // Optional. The response's Content-Security-Policy nonce, for the asset
+  // tags of the default template (see Content Security Policy under Security)
+  nonce: (c) => c.get('secureHeadersNonce'),
 });
 ```
 
@@ -96,14 +100,14 @@ Without a `render` option, `inertia()` renders the first visit's HTML itself:
 </html>
 ```
 
-With SSR, the body is the SSR body instead, and the `<title>` is left out when the SSR head has one. The asset tags come from `assets.assetTagsFor(page.component)`, so the page's own chunks load with the entry (see [Preloading the page](/guide/assets#preloading-the-page)). They come before the SSR head, so the browser starts fetching them first.
+With SSR, the body is the SSR body instead, and the `<title>` is left out when the SSR head has one. The asset tags come from `assets.assetTagsFor(page.component)`, so the page's own chunks load with the entry (see [Preloading the page](/guide/assets#preloading-the-page)). They come before the SSR head, so the browser starts fetching them first. With the `nonce` option, every one of them carries the nonce (see [Content Security Policy](/guide/security#content-security-policy)).
 
 `template` takes these options:
 
 - `lang` sets `<html lang>`. Pass a string, or a function of the page and the context for a language resolved per request. A function that returns `undefined` leaves it out.
 - `htmlAttributes` is a function of the page and the context that returns more attributes for `<html>`, such as `data-theme`. The adapter escapes the values and leaves out the ones that are `undefined`.
 - `title` is a `<title>` for pages whose SSR head has none.
-- `head` is HTML for `<head>`, such as a favicon or fonts. Pass a string, or a function of the page, the context, `render()`'s view data and the SSR result. With the context it can read a CSP nonce, and with the SSR result it can add meta tags only when SSR rendered none.
+- `head` is HTML for `<head>`, such as a favicon or fonts. Pass a string, or a function of the page, the context, `render()`'s view data and the SSR result. With the context it can read a CSP nonce for its own tags, and with the SSR result it can add meta tags only when SSR rendered none.
 - `id` is the root element's id, which `createInertiaApp()` reads. It defaults to `app`.
 
 ```ts

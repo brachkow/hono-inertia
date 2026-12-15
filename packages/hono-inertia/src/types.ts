@@ -158,7 +158,9 @@ export type RenderFunction = (
 // module itself: `import * as assets from 'virtual:hono-inertia/assets'`.
 export interface InertiaAssets {
   version: string;
-  assetTagsFor: (component: string) => string;
+  // With a nonce, every tag carries it, and a <meta property="csp-nonce">
+  // comes first
+  assetTagsFor: (component: string, options?: { nonce?: string }) => string;
   // The plugin's `ssr` entry, when it has one
   ssr?: ((page: PageObject) => Promise<SsrRenderResult>) | null;
 }
@@ -210,6 +212,11 @@ export interface InertiaConfig<
   template?: TemplateOptions;
   // Renders the HTML of a first visit. Replaces the default template.
   render?: RenderFunction;
+  // The response's Content-Security-Policy nonce, e.g. from Hono's
+  // secureHeaders(): (c) => c.get('secureHeadersNonce'). The default template
+  // puts it on every script, stylesheet and modulepreload tag. A custom
+  // `render` passes its own to assets.assetTagsFor().
+  nonce?: (c: Context) => string | undefined | Promise<string | undefined>;
   // Defaults to rendering with assets.ssr when the plugin has an SSR entry
   ssr?: SsrConfig;
   share?: (c: Context) => V | Promise<V>;
@@ -255,7 +262,10 @@ export interface InertiaConfig<
 // The config after inertia() filled in its defaults
 export type ResolvedInertiaConfig<
   V extends Record<string, unknown> = Record<string, unknown>,
-> = Omit<InertiaConfig<V>, 'render' | 'session' | 'assets' | 'template'> & {
+> = Omit<
+  InertiaConfig<V>,
+  'render' | 'session' | 'assets' | 'template' | 'nonce'
+> & {
   render: RenderFunction;
   session?: InertiaSession;
 };

@@ -226,6 +226,62 @@ describe('assets', () => {
   });
 });
 
+describe('nonce', () => {
+  const noncedAssets: InertiaAssets = {
+    version: 'v1',
+    assetTagsFor: (component, options) =>
+      `<script src="/${component}.js" nonce="${options?.nonce ?? 'none'}"></script>`,
+  };
+
+  it("puts the response's nonce on the asset tags", async () => {
+    const html = await firstVisit({
+      assets: noncedAssets,
+      nonce: () => 'abc123',
+    });
+
+    expect(html).toContain('<script src="/Home.js" nonce="abc123"></script>');
+  });
+
+  it('reads the nonce from the context of each response', async () => {
+    const app = new Hono<{ Variables: { nonce: string } }>()
+      .use(async (c, next) => {
+        c.set('nonce', c.req.header('X-Test-Nonce') ?? '');
+        await next();
+      })
+      .use(inertia({ assets: noncedAssets, nonce: (c) => c.get('nonce') }))
+      .get('/', (c) => c.var.inertia.render('Home'));
+
+    const [first, second] = await Promise.all(
+      ['one', 'two'].map(async (nonce) => {
+        const response = await app.request('/', {
+          headers: { 'X-Test-Nonce': nonce },
+        });
+        return response.text();
+      }),
+    );
+
+    expect([
+      first.includes('nonce="one"'),
+      second.includes('nonce="two"'),
+    ]).toEqual([true, true]);
+  });
+
+  it('waits for an async nonce', async () => {
+    const html = await firstVisit({
+      assets: noncedAssets,
+      nonce: () => Promise.resolve('later'),
+    });
+
+    expect(html).toContain('nonce="later"');
+  });
+
+  it('passes no nonce without the option', async () => {
+    const html = await firstVisit({ assets: noncedAssets });
+
+    expect(html).toContain('<script src="/Home.js" nonce="none"></script>');
+  });
+});
+
 describe('session options', () => {
   it('creates a cookie session from its options', async () => {
     const app = createApp({ assets, session: { secret: 'x'.repeat(32) } });

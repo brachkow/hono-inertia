@@ -64,6 +64,19 @@ honoInertia({ entry: 'src/client.ts', pageSource: 'src/pages/[name].vue' });
 
 For a page the plugin does not know, and under `vite dev`, `assetTagsFor()` returns `assetTags`.
 
+### CSP nonce
+
+`assetTagsFor(page.component, { nonce })` puts a Content-Security-Policy nonce on every script, stylesheet and `modulepreload` tag, and adds `<meta property="csp-nonce" nonce="…">` in front of them. The built-in template calls it with the value of `inertia({ nonce })`. A custom `render` reads the nonce from the context itself:
+
+```ts
+render: (page, viewData, ssr, c) =>
+  `<!DOCTYPE html><html><head>${assetTagsFor(page.component, { nonce: c.get('secureHeadersNonce') })}</head><body>...</body></html>`,
+```
+
+Under `vite dev`, the tags that Vite and other plugins add get the nonce too, including inline scripts such as the React Refresh preamble. The plugin sets Vite's [`html.cspNonce`](https://vite.dev/config/shared-options#html-cspnonce) to a placeholder for that, unless your config sets it, and `assetTagsFor()` replaces the placeholder per response. Without a nonce it removes the attribute. `assetTags` never has a nonce.
+
+See [Content Security Policy](/guide/security#content-security-policy) for the whole setup.
+
 ## Without the plugin
 
 Derive the version from your Vite manifest with `manifestVersion`:

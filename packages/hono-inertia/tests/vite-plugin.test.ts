@@ -1,7 +1,13 @@
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { BuildEnvironment, ResolvedConfig, ViteBuilder } from 'vite';
+import { createServer } from 'vite';
+import type {
+  BuildEnvironment,
+  Plugin,
+  ResolvedConfig,
+  ViteBuilder,
+} from 'vite';
 import { describe, expect, it } from 'vitest';
 import { manifestVersion } from '../src/vite.js';
 import type { ViteManifest } from '../src/vite.js';
@@ -156,6 +162,47 @@ describe('renderAssetTags', () => {
     expect(() => renderAssetTags(manifest, 'src/main.ts')).toThrow(
       '"src/main.ts" is not in the client manifest',
     );
+  });
+});
+
+const SCRIPT_OR_LINK_TAG = /<(?:script|link)\b[^>]*>/g;
+const NONCE_META_TAG = /<meta property="csp-nonce"[^>]*>/g;
+const tagsOf = (html: string) => html.match(SCRIPT_OR_LINK_TAG) ?? [];
+
+describe('renderAssetTags with a nonce', () => {
+  it('puts the nonce on every script, stylesheet and modulepreload tag', () => {
+    const tags = renderAssetTags(manifest, 'src/client.ts', '/', {
+      page: 'src/pages/Settings.vue',
+      nonce: 'abc123',
+    });
+
+    expect(
+      tagsOf(tags).filter((tag) => !tag.includes(' nonce="abc123"')),
+    ).toEqual([]);
+  });
+
+  it("starts with the meta tag Vite's client reads the nonce from", () => {
+    const tags = renderAssetTags(manifest, 'src/client.ts', '/', {
+      nonce: 'abc123',
+    });
+
+    expect(tags.startsWith('<meta property="csp-nonce" nonce="abc123">')).toBe(
+      true,
+    );
+  });
+
+  it('escapes the nonce', () => {
+    const tags = renderAssetTags(manifest, 'src/client.ts', '/', {
+      nonce: '"><script>',
+    });
+
+    expect(tags).not.toContain('"><script>');
+  });
+
+  it('renders no nonce without the option', () => {
+    const tags = renderAssetTags(manifest, 'src/client.ts');
+
+    expect(tags).not.toContain('nonce');
   });
 });
 
@@ -809,7 +856,7 @@ describe('virtual assets module', () => {
       `data:text/javascript,${encodeURIComponent(code)}`
     )) as {
       assetTags: string;
-      assetTagsFor: (component: string) => string;
+      assetTagsFor: (component: string, options?: { nonce?: string }) => string;
       manifest: ViteManifest | null;
       ssr: unknown;
     };
@@ -913,11 +960,158 @@ describe('virtual assets module', () => {
     expect(assets.assetTags).toContain('href="/assets/style-CYnB7E3U.css"');
   });
 
+  it('renders the same tags as renderAssetTags without a nonce', async () => {
+    const root = await createBuild(manifest, ['src/pages/Settings.vue']);
+
+    const assets = await loadModule(root, {
+      pages: { directory: 'src/pages', server: 'src/server.ts' },
+    });
+
+    expect({
+      entry: assets.assetTags,
+      page: assets.assetTagsFor('Settings'),
+      unknown: assets.assetTagsFor('Missing'),
+    }).toEqual({
+      entry: renderAssetTags(manifest, 'src/client.ts'),
+      page: renderAssetTags(manifest, 'src/client.ts', '/', {
+        page: 'src/pages/Settings.vue',
+      }),
+      unknown: renderAssetTags(manifest, 'src/client.ts'),
+    });
+  });
+
+  it('renders the same tags as renderAssetTags with a nonce', async () => {
+    const root = await createBuild(manifest, ['src/pages/Settings.vue']);
+
+    const assets = await loadModule(root, {
+      pages: { directory: 'src/pages', server: 'src/server.ts' },
+    });
+
+    expect({
+      page: assets.assetTagsFor('Settings', { nonce: 'abc123' }),
+      unknown: assets.assetTagsFor('Missing', { nonce: 'abc123' }),
+    }).toEqual({
+      page: renderAssetTags(manifest, 'src/client.ts', '/', {
+        page: 'src/pages/Settings.vue',
+        nonce: 'abc123',
+      }),
+      unknown: renderAssetTags(manifest, 'src/client.ts', '/', {
+        nonce: 'abc123',
+      }),
+    });
+  });
+
+  it('renders a different nonce on each call', async () => {
+    const root = await createBuild(manifest);
+    const assets = await loadModule(root);
+
+    const tags = ['one', 'two'].map((nonce) =>
+      assets.assetTagsFor('Home', { nonce }),
+    );
+
+    expect(tags).toEqual(
+      ['one', 'two'].map((nonce) =>
+        renderAssetTags(manifest, 'src/client.ts', '/', { nonce }),
+      ),
+    );
+  });
+
+  it('escapes the nonce', async () => {
+    const root = await createBuild(manifest);
+    const assets = await loadModule(root);
+
+    const tags = assets.assetTagsFor('Home', { nonce: '"><script>' });
+
+    expect(tags).not.toContain('"><script>');
+  });
+
+  it('keeps a $ pattern in the nonce as it is', async () => {
+    const root = await createBuild(manifest);
+    const assets = await loadModule(root);
+
+    const tags = assets.assetTagsFor('Home', { nonce: "$'$1" });
+
+    expect(
+      tagsOf(tags).filter((tag) => !tag.includes(` nonce="$'$1"`)),
+    ).toEqual([]);
+  });
+
   it('rejects a pageSource without [name]', async () => {
     const root = await createBuild(manifest);
 
     await expect(
       loadModule(root, { pageSource: 'src/pages/Home.vue' }),
     ).rejects.toThrow('must contain [name]');
+  });
+});
+
+describe('virtual assets module under vite dev', () => {
+  // A plugin that adds an inline script the way @vitejs/plugin-react adds the
+  // React Refresh preamble
+  const preamble: Plugin = {
+    name: 'preamble',
+    transformIndexHtml: () => [
+      { tag: 'script', attrs: { type: 'module' }, children: 'window.x = 1' },
+    ],
+  };
+
+  const loadDevelopmentModule = async (cspNonce?: string) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'hono-inertia-dev-'));
+    const server = await createServer({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false },
+      optimizeDeps: { noDiscovery: true },
+      html: { cspNonce },
+      plugins: [honoInertia({ entry: 'src/client.ts' }), preamble],
+    });
+    try {
+      return (await server.ssrLoadModule('virtual:hono-inertia/assets')) as {
+        assetTags: string;
+        assetTagsFor: (
+          component: string,
+          options?: { nonce?: string },
+        ) => string;
+      };
+    } finally {
+      await server.close();
+    }
+  };
+
+  it('puts the nonce on the tags Vite and other plugins add', async () => {
+    const assets = await loadDevelopmentModule();
+
+    const tags = assets.assetTagsFor('Home', { nonce: 'abc123' });
+
+    expect({
+      tags: tagsOf(tags).map((tag) => tag.includes(' nonce="abc123"')),
+      meta: tags.match(NONCE_META_TAG),
+    }).toEqual({
+      // The inline script, /@vite/client and the entry
+      tags: [true, true, true],
+      meta: ['<meta property="csp-nonce" nonce="abc123">'],
+    });
+  });
+
+  it('renders no nonce without one', async () => {
+    const assets = await loadDevelopmentModule();
+
+    expect([assets.assetTags, assets.assetTagsFor('Home')]).toEqual([
+      expect.not.stringContaining('nonce'),
+      expect.not.stringContaining('nonce'),
+    ]);
+  });
+
+  it("replaces the app's own html.cspNonce placeholder", async () => {
+    const assets = await loadDevelopmentModule('APP_PLACEHOLDER');
+
+    expect([
+      assets.assetTags,
+      assets.assetTagsFor('Home', { nonce: 'abc123' }),
+    ]).toEqual([
+      expect.not.stringContaining('nonce'),
+      expect.not.stringContaining('APP_PLACEHOLDER'),
+    ]);
   });
 });
