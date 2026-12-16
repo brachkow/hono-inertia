@@ -2,6 +2,32 @@
 
 The notes of every release, newest first. [GitHub Releases](https://github.com/brachkow/hono-inertia/releases) has the same notes for 2.0.0 and later.
 
+## 4.1.0 (2026-12-16)
+
+### Highlights
+
+**CSP nonces**
+
+- New `nonce` option: `inertia({ nonce: (c) => c.get('secureHeadersNonce') })`. The default template puts the nonce on every script, stylesheet and `modulepreload` tag, so the app works under `script-src 'nonce-…'` without an allowlist.
+- `assetTagsFor(component, { nonce })` does the same for a custom `render`, and `renderAssetTags()` takes a `nonce` option.
+- Under `vite dev`, the tags that Vite and its plugins add carry the nonce too, including inline scripts such as the React Refresh preamble. The plugin sets Vite's `html.cspNonce` to a placeholder for that, unless the Vite config sets it.
+- With a nonce, the tags start with `<meta property="csp-nonce" nonce="…">`. Vite's client reads it, and an app can pass it to `createInertiaApp({ nonce })`.
+- Without a nonce, the HTML is the same as in 4.0.
+- See [Content Security Policy](https://brachkow.github.io/hono-inertia/guide/security#content-security-policy).
+
+**Cookie name prefixes**
+
+- New `flagCookies.secure` option, for apps behind a proxy that terminates TLS. It matches `secure` of the cookie session.
+- See [Cookie name prefixes](https://brachkow.github.io/hono-inertia/guide/security#cookie-name-prefixes).
+
+### Fixes
+
+- A session cookie or flag cookie named with the `__Host-` or `__Secure-` prefix no longer fails the request with a 500 when the adapter deletes it. The adapter now deletes a cookie with the `Secure` attribute it was set with. Before, every page that cleared the session or a flag threw `__Host- Cookie must have Secure attributes`.
+
+### Documentation
+
+- New guide: [the Vite plugin next to `@inertiajs/vite`](https://brachkow.github.io/hono-inertia/guide/vite-plugin).
+
 ## 4.0.0 (2026-11-10)
 
 The documentation moved to [brachkow.github.io/hono-inertia](https://brachkow.github.io/hono-inertia/), with guides for React, Vue and Svelte, and `llms.txt` for coding assistants.
