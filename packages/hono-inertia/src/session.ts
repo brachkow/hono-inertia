@@ -66,6 +66,14 @@ export const cookieSession = (
 ): InertiaSession => {
   const name = options.name ?? 'inertia_session';
   const path = options.path ?? '/';
+  // Set and delete share these: a browser only drops a cookie whose delete
+  // matches its path and domain, and Hono refuses a `__Host-` or `__Secure-`
+  // name without Secure, also on a delete
+  const scope = (c: Context) => ({
+    path,
+    domain: options.domain,
+    secure: options.secure ?? new URL(c.req.url).protocol === 'https:',
+  });
 
   return {
     async get(c: Context): Promise<SessionData | null> {
@@ -92,7 +100,7 @@ export const cookieSession = (
 
     async set(c: Context, data: SessionData | null): Promise<void> {
       if (data === null) {
-        deleteCookie(c, name, { path, domain: options.domain });
+        deleteCookie(c, name, scope(c));
         return;
       }
 
@@ -105,11 +113,9 @@ export const cookieSession = (
 
       const [signingSecret] = resolveSecrets(options.secret, c);
       await setSignedCookie(c, name, value, signingSecret, {
-        path,
-        domain: options.domain,
+        ...scope(c),
         httpOnly: true,
         sameSite: options.sameSite ?? 'Lax',
-        secure: options.secure ?? new URL(c.req.url).protocol === 'https:',
         maxAge: options.maxAge ?? 300,
       });
     },

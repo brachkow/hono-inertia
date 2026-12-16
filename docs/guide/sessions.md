@@ -31,6 +31,8 @@ The signature stops changes, not reading. Anyone who has the cookie can decode t
 
 The other options are `name` (default `inertia_session`), `maxAge` in seconds (default 300), `path`, `domain`, `sameSite` (default `Lax`) and `secure` (default `true` on HTTPS requests).
 
+A `name` with the `__Host-` or `__Secure-` prefix needs the `Secure` attribute, so it works on HTTPS requests only. Behind a proxy that terminates TLS, the request URL is `http:`. Set `secure: true` there. `__Host-` also needs the default `path` and no `domain`. See [Cookie name prefixes](/guide/security#cookie-name-prefixes).
+
 A cookie holds about 4 KB. The session keeps only the first message per field, the one pages show, so the data stays small (with `allErrors`, every message). When it is larger anyway, the cookie session throws instead of letting the browser drop the cookie. For large forms, pass your own store. It reads and writes one value per request, for example in KV, Redis or the session of another middleware:
 
 ```ts

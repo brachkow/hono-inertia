@@ -12,6 +12,7 @@
     "test:format": "prettier --check .",
     "fix:format": "prettier --write .",
     "test:lint": "eslint .",
+    "test:actions": "jactionlint",
     "fix:lint": "eslint . --fix",
     "docs:dev": "pnpm --filter docs dev",
     "docs:build": "pnpm --filter docs build",

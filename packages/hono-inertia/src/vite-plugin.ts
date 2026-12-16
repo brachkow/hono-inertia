@@ -78,6 +78,20 @@ const STORE_DIRECTORY = 'node_modules/.hono-inertia';
 const escapeAttribute = (value: string): string =>
   value.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
 
+// Stands in the virtual module's tags where a CSP nonce goes. The nonce
+// differs per response, so assetTagsFor() swaps it in or drops the attribute.
+const NONCE_PLACEHOLDER = '__HONO_INERTIA_NONCE__';
+
+// ' nonce="…"', or nothing without a nonce. Vite's `html.cspNonce` writes the
+// attribute the same way, so the dev tags and the built ones match.
+const nonceAttribute = (nonce: string | undefined): string =>
+  nonce ? ` nonce="${escapeAttribute(nonce)}"` : '';
+
+// Vite's client reads the nonce from this tag for the <style> and preload
+// tags it adds at runtime, and an app can pass it to createInertiaApp()
+const nonceMeta = (nonce: string | undefined): string =>
+  nonce ? `<meta property="csp-nonce"${nonceAttribute(nonce)}>` : '';
+
 const collectChunks = (
   manifest: ViteManifest,
   key: string,
@@ -98,6 +112,8 @@ export interface AssetTagOptions {
   // its CSS and preloads its chunks, so the browser fetches them together
   // with the entry instead of after it.
   page?: string;
+  // A CSP nonce for every tag, plus Vite's <meta property="csp-nonce">
+  nonce?: string;
 }
 
 interface TagParts {
@@ -112,14 +128,17 @@ const tagsFor = (
   styles: string[],
   preloads: string[],
   url: (file: string) => string,
+  nonce: string | undefined,
 ): TagParts => ({
   styles: Array.from(
     new Set(styles),
-    (file) => `<link rel="stylesheet" crossorigin href="${url(file)}">`,
+    (file) =>
+      `<link rel="stylesheet" crossorigin href="${url(file)}"${nonceAttribute(nonce)}>`,
   ).join(''),
   preloads: Array.from(
     new Set(preloads),
-    (file) => `<link rel="modulepreload" crossorigin href="${url(file)}">`,
+    (file) =>
+      `<link rel="modulepreload" crossorigin href="${url(file)}"${nonceAttribute(nonce)}>`,
   ).join(''),
 });
 
@@ -163,6 +182,7 @@ const entryTagParts = (
   entry: string,
   base: string,
   cssCodeSplit: boolean,
+  nonce?: string,
 ): TagParts & { script: string } => {
   const chunks = entryChunks(manifest, entry);
   const url = assetUrl(base);
@@ -173,10 +193,11 @@ const entryTagParts = (
     ],
     [...chunks].filter((key) => key !== entry).map((key) => manifest[key].file),
     url,
+    nonce,
   );
   return {
     ...parts,
-    script: `<script type="module" crossorigin src="${url(manifest[entry].file)}"></script>`,
+    script: `<script type="module" crossorigin src="${url(manifest[entry].file)}"${nonceAttribute(nonce)}></script>`,
   };
 };
 
@@ -187,6 +208,7 @@ const pageTagParts = (
   entry: string,
   page: string,
   base: string,
+  nonce?: string,
 ): TagParts => {
   const loaded = entryChunks(manifest, entry);
   const loadedStyles = new Set(
@@ -201,6 +223,7 @@ const pageTagParts = (
       .filter((file) => !loadedStyles.has(file)),
     added.map((key) => manifest[key].file),
     assetUrl(base),
+    nonce,
   );
 };
 
@@ -215,12 +238,13 @@ export const renderAssetTags = (
     entry,
     base,
     options.cssCodeSplit ?? true,
+    options.nonce,
   );
   const page =
     options.page && manifest[options.page]
-      ? pageTagParts(manifest, entry, options.page, base)
+      ? pageTagParts(manifest, entry, options.page, base, options.nonce)
       : { styles: '', preloads: '' };
-  return `${head.styles}${page.styles}${head.preloads}${page.preloads}${head.script}`;
+  return `${nonceMeta(options.nonce)}${head.styles}${page.styles}${head.preloads}${page.preloads}${head.script}`;
 };
 
 // The same value manifestVersion() returns at runtime, computed once at build
@@ -520,7 +544,9 @@ interface AssetsModule {
   version: string;
   // The SSR entry's path, imported as the module's `ssr`
   ssrEntry?: string;
+  // All tags below carry `noncePlaceholder` as their nonce
   assetTags: string;
+  noncePlaceholder: string;
   manifest: ViteManifest | null;
   // The entry's tags in their three groups, so a page's tags slot in between
   head?: TagParts & { script: string };
@@ -529,11 +555,13 @@ interface AssetsModule {
 }
 
 // The page tags are kept apart from the entry's and joined per call, so the
-// server bundle holds the entry's tags once instead of once per page
+// server bundle holds the entry's tags once instead of once per page. The
+// tags hold a placeholder nonce, because the real one differs per response.
 const assetsModule = ({
   ssrEntry,
   version,
   assetTags,
+  noncePlaceholder,
   manifest,
   head,
   pages = {},
@@ -543,13 +571,23 @@ const assetsModule = ({
       ? `export { default as ssr } from ${JSON.stringify(ssrEntry)};`
       : 'export const ssr = null;',
     `export const version = ${JSON.stringify(version)};`,
-    `export const assetTags = ${JSON.stringify(assetTags)};`,
     `export const manifest = ${JSON.stringify(manifest)};`,
+    `const placeholder = ${JSON.stringify(nonceAttribute(noncePlaceholder))};`,
+    `const tags = ${JSON.stringify(assetTags)};`,
     `const head = ${JSON.stringify(head ?? null)};`,
     `const pages = ${JSON.stringify(pages)};`,
-    'export const assetTagsFor = (component) => {',
+    String.raw`const escapeAttribute = (value) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;');`,
+    'const withNonce = (html, nonce) => {',
+    "  if (!nonce) return html.replaceAll(placeholder, '');",
+    `  const attribute = ' nonce="' + escapeAttribute(nonce) + '"';`,
+    // A function, so `$` in a nonce is not read as a replacement pattern
+    `  return '<meta property="csp-nonce"' + attribute + '>' + html.replaceAll(placeholder, () => attribute);`,
+    '};',
+    'export const assetTags = withNonce(tags);',
+    'export const assetTagsFor = (component, { nonce } = {}) => {',
     '  const page = head && Object.hasOwn(pages, component) ? pages[component] : undefined;',
-    '  return page ? head.styles + page.styles + head.preloads + page.preloads + head.script : assetTags;',
+    '  if (!page) return nonce ? withNonce(tags, nonce) : assetTags;',
+    '  return withNonce(head.styles + page.styles + head.preloads + page.preloads + head.script, nonce);',
     '};',
     '',
   ].join('\n');
@@ -618,6 +656,15 @@ export const honoInertia = (options: HonoInertiaPluginOptions): Plugin[] => {
     name: 'hono-inertia',
 
     buildApp: { order: 'pre', handler: buildClientFirst },
+
+    // Under `vite dev`, the head comes from Vite's HTML transform, which
+    // includes inline scripts such as the React Refresh preamble. With
+    // `html.cspNonce`, Vite itself puts a nonce on every tag there. A build
+    // is left alone: the plugin writes those tags.
+    config(userConfig, { command }) {
+      if (command !== 'serve' || userConfig.html?.cspNonce) return;
+      return { html: { cspNonce: NONCE_PLACEHOLDER } };
+    },
 
     configEnvironment(name, environmentConfig) {
       if (name !== 'client') return;
@@ -708,13 +755,21 @@ export const honoInertia = (options: HonoInertiaPluginOptions): Plugin[] => {
           '/',
           '<html><head></head><body></body></html>',
         );
-        const head = HEAD_CONTENT.exec(html)?.[1] ?? '';
-        const entry = `<script type="module" src="${escapeAttribute(`${config.base}${manifestKey(config.root, options.entry)}`)}"></script>`;
+        // An app's own html.cspNonce, or the one config() set
+        const noncePlaceholder = config.html?.cspNonce ?? NONCE_PLACEHOLDER;
+        // Without Vite's <meta property="csp-nonce">: assetTagsFor() adds it
+        // back when it gets a nonce, as it does for a build
+        const head = (HEAD_CONTENT.exec(html)?.[1] ?? '').replace(
+          nonceMeta(noncePlaceholder),
+          '',
+        );
+        const entry = `<script type="module" src="${escapeAttribute(`${config.base}${manifestKey(config.root, options.entry)}`)}"${nonceAttribute(noncePlaceholder)}></script>`;
         // Vite serves modules on demand in dev, so there is nothing to preload
         return assetsModule({
           ssrEntry: ssrEntry(),
           version: 'dev',
           assetTags: `${head}${entry}`,
+          noncePlaceholder,
           manifest: null,
         });
       }
@@ -729,7 +784,13 @@ export const honoInertia = (options: HonoInertiaPluginOptions): Plugin[] => {
       // The client environment's setting, also when this is the server build
       const cssCodeSplit =
         config.environments.client?.build.cssCodeSplit ?? true;
-      const head = entryTagParts(manifest, entry, config.base, cssCodeSplit);
+      const head = entryTagParts(
+        manifest,
+        entry,
+        config.base,
+        cssCodeSplit,
+        NONCE_PLACEHOLDER,
+      );
       // [page name, manifest key] for every page assetTagsFor() knows
       const pageSources = async (): Promise<Array<[string, string]>> => {
         if (pagesFile) {
@@ -755,7 +816,18 @@ export const honoInertia = (options: HonoInertiaPluginOptions): Plugin[] => {
       const pages = Object.fromEntries(
         sources.flatMap(([name, key]) =>
           manifest[key]
-            ? [[name, pageTagParts(manifest, entry, key, config.base)]]
+            ? [
+                [
+                  name,
+                  pageTagParts(
+                    manifest,
+                    entry,
+                    key,
+                    config.base,
+                    NONCE_PLACEHOLDER,
+                  ),
+                ],
+              ]
             : [],
         ),
       );
@@ -763,6 +835,7 @@ export const honoInertia = (options: HonoInertiaPluginOptions): Plugin[] => {
         ssrEntry: ssrEntry(),
         version: versionFromManifest(manifest, options.versionSalt),
         assetTags: `${head.styles}${head.preloads}${head.script}`,
+        noncePlaceholder: NONCE_PLACEHOLDER,
         manifest,
         head,
         pages,

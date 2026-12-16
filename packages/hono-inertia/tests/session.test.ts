@@ -661,3 +661,61 @@ describe('cookieSession', () => {
     expect(response.status).toBe(500);
   });
 });
+
+describe('cookieSession with a cookie name prefix', () => {
+  const flashThenRender = async (
+    options: Partial<Parameters<typeof cookieSession>[0]>,
+    origin: string,
+  ) => {
+    const app = createApp(cookieSession({ secret: SECRET, ...options }));
+    app.post('/users', (c) => {
+      c.var.inertia.flash({ success: 'Created' });
+      return c.redirect('/users');
+    });
+    app.get('/users', (c) => c.var.inertia.render('Users/Index'));
+    const jar = cookieJar();
+
+    const redirect = await app.request(`${origin}/users`, {
+      method: 'POST',
+      headers: inertiaHeaders(),
+    });
+    jar.store(redirect);
+    return app.request(`${origin}/users`, {
+      headers: inertiaHeaders({ Cookie: jar.header() }),
+    });
+  };
+
+  it.each(['__Host-inertia_session', '__Secure-inertia_session'])(
+    'clears %s with Secure once the page rendered',
+    async (name) => {
+      const response = await flashThenRender({ name }, 'https://example.com');
+
+      expect({
+        status: response.status,
+        cookies: response.headers.getSetCookie(),
+      }).toEqual({
+        status: 200,
+        cookies: [`${name}=; Max-Age=0; Path=/; Secure`],
+      });
+    },
+  );
+
+  it('clears with Secure on an http request when secure is set', async () => {
+    const response = await flashThenRender(
+      { name: '__Host-inertia_session', secure: true },
+      'http://example.com',
+    );
+
+    expect(response.headers.getSetCookie()).toEqual([
+      '__Host-inertia_session=; Max-Age=0; Path=/; Secure',
+    ]);
+  });
+
+  it('clears without Secure on an http request', async () => {
+    const response = await flashThenRender({}, 'http://example.com');
+
+    expect(response.headers.getSetCookie()).toEqual([
+      'inertia_session=; Max-Age=0; Path=/',
+    ]);
+  });
+});

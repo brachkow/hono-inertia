@@ -10,7 +10,7 @@ The 409 also carries the new version in `X-Inertia-Version`. The client uses it 
 
 ## Vite plugin
 
-`honoInertia()` connects the server to the client build. It gives the server the version and the HTML tags that load the client:
+`honoInertia()` connects the server to the client build. It gives the server the version and the HTML tags that load the client. [Vite plugin](/guide/vite-plugin) explains why the server needs it and how it works next to `@inertiajs/vite`.
 
 ```ts
 // vite.config.ts
@@ -63,6 +63,19 @@ honoInertia({ entry: 'src/client.ts', pageSource: 'src/pages/[name].vue' });
 `[name]` can appear more than once, and every copy has to match the same name. `'src/views/[name]/[name].vue'` finds `Landing` in `src/views/Landing/Landing.vue`.
 
 For a page the plugin does not know, and under `vite dev`, `assetTagsFor()` returns `assetTags`.
+
+### CSP nonce
+
+`assetTagsFor(page.component, { nonce })` puts a Content-Security-Policy nonce on every script, stylesheet and `modulepreload` tag, and adds `<meta property="csp-nonce" nonce="…">` in front of them. The built-in template calls it with the value of `inertia({ nonce })`. A custom `render` reads the nonce from the context itself:
+
+```ts
+render: (page, viewData, ssr, c) =>
+  `<!DOCTYPE html><html><head>${assetTagsFor(page.component, { nonce: c.get('secureHeadersNonce') })}</head><body>...</body></html>`,
+```
+
+Under `vite dev`, the tags that Vite and other plugins add get the nonce too, including inline scripts such as the React Refresh preamble. The plugin sets Vite's [`html.cspNonce`](https://vite.dev/config/shared-options#html-cspnonce) to a placeholder for that, unless your config sets it, and `assetTagsFor()` replaces the placeholder per response. Without a nonce it removes the attribute. `assetTags` never has a nonce.
+
+See [Content Security Policy](/guide/security#content-security-policy) for the whole setup.
 
 ## Without the plugin
 

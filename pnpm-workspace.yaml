@@ -9,7 +9,7 @@ packages:
 # own devDependencies; a different version there would put a second Hono in
 # each example's bundle.
 catalog:
-  hono: ^4.13.13
+  hono: ^4.13.27
   typescript: ^5.9.3
   vite: ^8.3.4
 
